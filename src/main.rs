@@ -110,7 +110,7 @@ fn main() -> Result<()> {
                     if paths.is_empty() {
                         bail!("provide at least one path to delete");
                     }
-                    let targets = client.resolve_delete_targets(&paths, recursive)?;
+                    let targets = client.resolve_delete_targets(&paths)?;
                     if recursive {
                         for t in &targets {
                             if t.is_dir {

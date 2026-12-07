@@ -237,12 +237,12 @@ impl Client {
 
     /// Resolve `directory delete` args to concrete targets. Args with glob
     /// meta in the final component are expanded against a parent-dir listing;
-    /// literals pass through (assumed dirs). A recursive root-level glob
-    /// (`/*`) is refused, and a glob with no matches is an error.
+    /// literals pass through (assumed dirs). A glob with no matches is an
+    /// error. Note: a root-level glob (`/*`) with `--recursive` wipes the
+    /// device — that is explicit user intent.
     pub fn resolve_delete_targets(
         &self,
         patterns: &[String],
-        recursive: bool,
     ) -> Result<Vec<DeleteTarget>> {
         let mut targets = Vec::new();
         for pattern in patterns {
@@ -252,11 +252,6 @@ impl Client {
                     is_dir: true,
                 }),
                 Some((parent, matcher)) => {
-                    if recursive && parent == "/" {
-                        bail!(
-                            "refusing recursive delete of root-level glob {pattern:?}; pass explicit folders"
-                        );
-                    }
                     let mut matched = false;
                     for entry in self.list(&parent)? {
                         if matcher.is_match(&entry.name) {
@@ -662,7 +657,7 @@ mod tests {
             then.status(200).json_body(json!([]));
         });
         let targets = test_client(&server)
-            .resolve_delete_targets(&["/Docs".to_string()], false)
+            .resolve_delete_targets(&["/Docs".to_string()])
             .unwrap();
         assert_eq!(
             targets,
@@ -688,7 +683,7 @@ mod tests {
             ]));
         });
         let targets = test_client(&server)
-            .resolve_delete_targets(&["/Books/draft-*".to_string()], false)
+            .resolve_delete_targets(&["/Books/draft-*".to_string()])
             .unwrap();
         assert_eq!(lists.calls(), 1);
         assert_eq!(
@@ -714,22 +709,39 @@ mod tests {
             then.status(200).json_body(json!([]));
         });
         let err = test_client(&server)
-            .resolve_delete_targets(&["/Books/draft-*".to_string()], false)
+            .resolve_delete_targets(&["/Books/draft-*".to_string()])
             .unwrap_err();
         assert!(format!("{err:#}").contains("no matches"));
     }
 
     #[test]
-    fn resolve_recursive_root_glob_is_refused_without_http() {
+    fn resolve_root_glob_expands_when_allowed() {
         let server = MockServer::start();
         let lists = server.mock(|when, then| {
-            when.method(GET).path("/api/files");
-            then.status(200).json_body(json!([]));
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/");
+            then.status(200).json_body(json!([
+                {"name": "Books", "size": 0, "isDirectory": true, "isEpub": false},
+                {"name": "a.txt", "size": 3, "isDirectory": false, "isEpub": false}
+            ]));
         });
-        let err = test_client(&server)
-            .resolve_delete_targets(&["/*".to_string()], true)
-            .unwrap_err();
-        assert!(format!("{err:#}").contains("root-level glob"));
-        assert_eq!(lists.calls(), 0);
+        let targets = test_client(&server)
+            .resolve_delete_targets(&["/*".to_string()])
+            .unwrap();
+        assert_eq!(lists.calls(), 1);
+        assert_eq!(
+            targets,
+            vec![
+                DeleteTarget {
+                    path: "/Books".to_string(),
+                    is_dir: true
+                },
+                DeleteTarget {
+                    path: "/a.txt".to_string(),
+                    is_dir: false
+                },
+            ]
+        );
     }
 }
