@@ -10,6 +10,9 @@ All notable changes tracked here. See `documents/init.md` for the goal.
   10-minute bulk timeout. See `documents/cli-spec.md`.
 - Guiding prompt (`documents/init.md`) now requires tests for behavior
   changes and side-effect-free verification (no device mutations).
+- Backfilled mock-server tests (24 green, no device touched).
+- `directory delete --recursive` clears non-empty dirs depth-first;
+  refuses `/`.
 
 ## 0.1.0 — 2026-12-07
 

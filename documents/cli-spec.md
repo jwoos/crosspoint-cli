@@ -24,7 +24,8 @@ Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] <status|f
 
 - `list [--path /]` → `GET /api/files?path=` (dirs filtered client-side)
 - `create --name <n> [--path /]` → `POST /mkdir`
-- `delete <path>...` → `POST /delete` (empty dirs only per device)
+- `delete <path>... [--recursive]` → `POST /delete` (empty dirs only per
+  device; `--recursive` clears contents depth-first first, refuses `/`)
 
 Notes: credential stores (`/.crosspoint/*.json`), `System Volume Information`,
 `XTCache` are protected by the device. Non-empty dir delete is rejected.
