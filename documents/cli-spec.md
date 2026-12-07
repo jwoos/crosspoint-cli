@@ -38,6 +38,8 @@ Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] [--dry-ru
   a parent-dir listing, e.g. `"/Books/draft-*"`; quote them so the local
   shell passes them through. Meta in the dir portion and no-match patterns
   are errors. A root-level glob with `--recursive` (`/*`) wipes the device.
+  Entries the device lists with empty names are skipped with a warning
+  (they can never be addressed for deletion).
 
 Notes: credential stores (`/.crosspoint/*.json`), `System Volume Information`,
 `XTCache` are protected by the device. Non-empty dir delete is rejected.

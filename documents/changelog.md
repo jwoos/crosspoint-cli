@@ -20,7 +20,9 @@ All notable changes tracked here. See `documents/init.md` for the goal.
 - `--dry-run` on all mutating commands (reads run, mutations skipped with a
   message); stderr request logging (info default, `-v` debug); 38 tests green.
 - Deletes use the `paths` JSON-array form; recursive runs continue past
-  failures and report all of them (41 tests green).
+  failures and report all of them (44 tests green).
+- Unnamed listing entries are skipped with a warning; firmware `"; "`
+  error padding is trimmed from aggregated reports.
 - Guiding prompt requires keeping `README.md` updated with overview and
   capabilities; `README.md` rewritten accordingly.
 
