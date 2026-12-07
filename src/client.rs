@@ -211,3 +211,240 @@ impl Client {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use httpmock::prelude::*;
+    use serde_json::json;
+
+    fn test_client(server: &MockServer) -> Client {
+        Client::new_with_timeout("127.0.0.1", server.port(), 5)
+    }
+
+    #[test]
+    fn base_url_format() {
+        let c = Client::new_with_timeout("crosspoint.local", 80, 5);
+        assert_eq!(c.base_url(), "http://crosspoint.local:80");
+    }
+
+    #[test]
+    fn status_parses_full_payload() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET).path("/api/status");
+            then.status(200).json_body(json!({
+                "version": "1.0.0",
+                "firmwareFamily": "crosspoint",
+                "ip": "192.168.1.100",
+                "mode": "STA",
+                "rssi": -45,
+                "freeHeap": 123456,
+                "uptime": 3600,
+                "device": "X4"
+            }));
+        });
+        let s = test_client(&server).status().unwrap();
+        assert_eq!(mock.calls(), 1);
+        assert_eq!(s.version, "1.0.0");
+        assert_eq!(s.firmware_family.as_deref(), Some("crosspoint"));
+        assert_eq!(s.ip.as_deref(), Some("192.168.1.100"));
+        assert_eq!(s.mode.as_deref(), Some("STA"));
+        assert_eq!(s.rssi, Some(-45));
+        assert_eq!(s.free_heap, Some(123456));
+        assert_eq!(s.uptime, Some(3600));
+        assert_eq!(s.device.as_deref(), Some("X4"));
+    }
+
+    #[test]
+    fn status_tolerates_minimal_payload() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/api/status");
+            then.status(200).json_body(json!({"version": "9.9.9"}));
+        });
+        let s = test_client(&server).status().unwrap();
+        assert_eq!(s.version, "9.9.9");
+        assert!(s.device.is_none() && s.mode.is_none());
+    }
+
+    #[test]
+    fn status_errors_on_http_failure() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/api/status");
+            then.status(500);
+        });
+        let err = test_client(&server).status().unwrap_err();
+        assert!(format!("{err:#}").contains("status failed"));
+    }
+
+    #[test]
+    fn list_parses_entries_and_sends_path() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/Books");
+            then.status(200).json_body(json!([
+                {"name": "MyBook.epub", "size": 1234567, "isDirectory": false, "isEpub": true},
+                {"name": "Notes", "size": 0, "isDirectory": true, "isEpub": false}
+            ]));
+        });
+        let entries = test_client(&server).list("/Books").unwrap();
+        assert_eq!(mock.calls(), 1);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "MyBook.epub");
+        assert!(entries[0].is_epub && !entries[0].is_directory);
+        assert!(entries[1].is_directory && !entries[1].is_epub);
+    }
+
+    #[test]
+    fn list_errors_on_http_failure() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/api/files");
+            then.status(404);
+        });
+        let err = test_client(&server).list("/").unwrap_err();
+        assert!(format!("{err:#}").contains("list failed"));
+    }
+
+    #[test]
+    fn mkdir_sends_form_fields() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST)
+                .path("/mkdir")
+                .body_includes("name=NewFolder")
+                .body_includes("path=%2F");
+            then.status(200).body("created");
+        });
+        let body = test_client(&server).mkdir("NewFolder", "/").unwrap();
+        assert_eq!(mock.calls(), 1);
+        assert_eq!(body, "created");
+    }
+
+    #[test]
+    fn rename_sends_form_fields() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST)
+                .path("/rename")
+                .body_includes("path=%2FBooks%2Fold.epub")
+                .body_includes("name=new.epub");
+            then.status(200).body("renamed");
+        });
+        let body = test_client(&server)
+            .rename("/Books/old.epub", "new.epub")
+            .unwrap();
+        assert_eq!(mock.calls(), 1);
+        assert_eq!(body, "renamed");
+    }
+
+    #[test]
+    fn move_sends_form_fields() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST)
+                .path("/move")
+                .body_includes("path=%2FBooks%2Fmybook.epub")
+                .body_includes("dest=%2FRead");
+            then.status(200).body("moved");
+        });
+        let body = test_client(&server)
+            .move_file("/Books/mybook.epub", "/Read")
+            .unwrap();
+        assert_eq!(mock.calls(), 1);
+        assert_eq!(body, "moved");
+    }
+
+    #[test]
+    fn delete_single_uses_path_field() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST)
+                .path("/delete")
+                .body_includes("path=%2Fa.txt");
+            then.status(200).body("deleted");
+        });
+        let body = test_client(&server)
+            .delete(&["/a.txt".to_string()])
+            .unwrap();
+        assert_eq!(mock.calls(), 1);
+        assert_eq!(body, "deleted");
+    }
+
+    #[test]
+    fn delete_multi_uses_paths_json_field() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST).path("/delete").body_includes("paths=");
+            then.status(200).body("deleted 2");
+        });
+        let body = test_client(&server)
+            .delete(&["/a.txt".to_string(), "/b.txt".to_string()])
+            .unwrap();
+        assert_eq!(mock.calls(), 1);
+        assert_eq!(body, "deleted 2");
+    }
+
+    #[test]
+    fn delete_errors_include_device_body() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(400).body("not empty");
+        });
+        let err = test_client(&server)
+            .delete(&["/Docs".to_string()])
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("delete failed") && msg.contains("not empty"));
+    }
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("crosspoint-test-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn upload_sends_file_and_overwrite_flag() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST)
+                .path("/upload")
+                .query_param("path", "/Books")
+                .query_param("overwrite", "1");
+            then.status(200)
+                .body("File uploaded successfully: book.txt");
+        });
+        let local = temp_path("upload.txt");
+        std::fs::write(&local, "book contents").unwrap();
+        let body = test_client(&server)
+            .upload(local.to_str().unwrap(), "/Books", true)
+            .unwrap();
+        let _ = std::fs::remove_file(&local);
+        assert_eq!(mock.calls(), 1);
+        assert!(body.contains("File uploaded successfully"));
+    }
+
+    #[test]
+    fn download_writes_body_to_output() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET)
+                .path("/download")
+                .query_param("path", "/Books/a.txt");
+            then.status(200).body("hello device");
+        });
+        let out = temp_path("download.txt");
+        let _ = std::fs::remove_file(&out);
+        let saved = test_client(&server)
+            .download("/Books/a.txt", Some(out.to_str().unwrap()))
+            .unwrap();
+        assert_eq!(mock.calls(), 1);
+        assert_eq!(saved, out.to_str().unwrap());
+        assert_eq!(std::fs::read(&out).unwrap(), b"hello device");
+        let _ = std::fs::remove_file(&out);
+    }
+}

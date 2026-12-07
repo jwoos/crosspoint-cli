@@ -111,3 +111,75 @@ pub enum DirectoryCmd {
         paths: Vec<String>,
     },
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(args).expect("parse failed")
+    }
+
+    #[test]
+    fn status_uses_defaults() {
+        let cli = parse(&["crosspoint", "status"]);
+        assert_eq!(cli.host, "crosspoint.local");
+        assert_eq!(cli.port, 80);
+        assert_eq!(cli.timeout, 30);
+        assert!(matches!(cli.command, TopLevel::Status));
+    }
+
+    #[test]
+    fn global_overrides_apply_everywhere() {
+        let cli = parse(&[
+            "crosspoint",
+            "--host",
+            "192.168.4.1",
+            "--port",
+            "8080",
+            "--timeout",
+            "7",
+            "file",
+            "list",
+        ]);
+        assert_eq!(cli.host, "192.168.4.1");
+        assert_eq!(cli.port, 8080);
+        assert_eq!(cli.timeout, 7);
+    }
+
+    #[test]
+    fn parses_file_upload_flags() {
+        let cli = parse(&[
+            "crosspoint", "file", "upload", "book.epub", "--path", "/Books", "--overwrite",
+        ]);
+        match cli.command {
+            TopLevel::File { cmd } => match cmd {
+                FileCmd::Upload {
+                    local,
+                    path,
+                    overwrite,
+                } => {
+                    assert_eq!(local, "book.epub");
+                    assert_eq!(path, "/Books");
+                    assert!(overwrite);
+                }
+                other => panic!("wrong subcommand: {other:?}"),
+            },
+            other => panic!("wrong group: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_directory_delete_with_multiple_paths() {
+        let cli = parse(&["crosspoint", "directory", "delete", "/A", "/B"]);
+        match cli.command {
+            TopLevel::Directory { cmd } => match cmd {
+                DirectoryCmd::Delete { paths } => {
+                    assert_eq!(paths, vec!["/A".to_string(), "/B".to_string()]);
+                }
+                other => panic!("wrong subcommand: {other:?}"),
+            },
+            other => panic!("wrong group: {other:?}"),
+        }
+    }
+}
