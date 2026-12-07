@@ -22,8 +22,10 @@ Conventions:
   (`status`, `list`) only, and only against a device the user approved.
 
 Starting a session:
-- Read this file, `documents/handoff.md` (state + open threads), and
-  `documents/changelog.md` (history). Specs: `cli-spec.md`, `reference.md`.
+- Read this file, `documents/changelog.md` (history), and the specs
+  (`cli-spec.md`, `reference.md`).
+- If `documents/handoff.md` exists, read it and pick up its open threads.
+  If not, load the context above, verify, then ask the user what to work on.
 - Verify first: `DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo test`
   (env works around the Xcode license link gate).
 - Confirm the task before changing behavior.
