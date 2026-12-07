@@ -110,13 +110,19 @@ fn main() -> Result<()> {
                     if paths.is_empty() {
                         bail!("provide at least one path to delete");
                     }
+                    let targets = client.resolve_delete_targets(&paths, recursive)?;
                     if recursive {
-                        for p in &paths {
-                            println!("{}", client.remove_dir_all(p)?);
+                        for t in &targets {
+                            if t.is_dir {
+                                println!("{}", client.remove_dir_all(&t.path)?);
+                            } else {
+                                println!("{}", client.delete(&[t.path.clone()])?);
+                            }
                         }
                     } else {
-                        let body = client.delete(&paths)?;
-                        println!("{body}");
+                        let all: Vec<String> =
+                            targets.into_iter().map(|t| t.path).collect();
+                        println!("{}", client.delete(&all)?);
                     }
                 }
             }

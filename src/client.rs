@@ -37,6 +37,40 @@ fn join_child(parent: &str, name: &str) -> String {
     format!("{}/{}", parent.trim_end_matches('/'), name)
 }
 
+/// One resolved delete target. Literals assume a dir (proven by listing in
+/// recursive mode); glob matches carry the dir-ness seen in the listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteTarget {
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// If `pattern` holds glob meta (`*?[{`), split into parent dir + file-name
+/// glob. Meta is only supported in the final component; the dir portion is
+/// listed verbatim. Returns `None` for literal paths.
+pub(crate) fn split_glob(
+    pattern: &str,
+) -> Result<Option<(String, globset::GlobMatcher)>> {
+    const META: [char; 4] = ['*', '?', '[', '{'];
+    let pattern = pattern.trim().trim_end_matches('/');
+    if !pattern.contains(META) {
+        return Ok(None);
+    }
+    let (parent, file_pat) = match pattern.rfind('/') {
+        Some(i) => pattern.split_at(i),
+        None => bail!("glob pattern must be absolute: {pattern}"),
+    };
+    let parent = if parent.is_empty() { "/" } else { parent };
+    if parent.contains(META) {
+        bail!("glob meta in directory portion is not supported: {pattern}");
+    }
+    let file_pat = file_pat.trim_start_matches('/');
+    let matcher = globset::Glob::new(file_pat)
+        .with_context(|| format!("invalid glob pattern: {pattern}"))?
+        .compile_matcher();
+    Ok(Some((parent.to_string(), matcher)))
+}
+
 /// Normalize a dir path for recursion; the device root can never be a target.
 fn normalize_dir(path: &str) -> Result<String> {
     let dir = path.trim().trim_end_matches('/');
@@ -199,6 +233,49 @@ impl Client {
         Ok(format!(
             "removed {dir}: {files} file(s), {dirs} dir(s)"
         ))
+    }
+
+    /// Resolve `directory delete` args to concrete targets. Args with glob
+    /// meta in the final component are expanded against a parent-dir listing;
+    /// literals pass through (assumed dirs). A recursive root-level glob
+    /// (`/*`) is refused, and a glob with no matches is an error.
+    pub fn resolve_delete_targets(
+        &self,
+        patterns: &[String],
+        recursive: bool,
+    ) -> Result<Vec<DeleteTarget>> {
+        let mut targets = Vec::new();
+        for pattern in patterns {
+            match split_glob(pattern)? {
+                None => targets.push(DeleteTarget {
+                    path: pattern.clone(),
+                    is_dir: true,
+                }),
+                Some((parent, matcher)) => {
+                    if recursive && parent == "/" {
+                        bail!(
+                            "refusing recursive delete of root-level glob {pattern:?}; pass explicit folders"
+                        );
+                    }
+                    let mut matched = false;
+                    for entry in self.list(&parent)? {
+                        if matcher.is_match(&entry.name) {
+                            matched = true;
+                            targets.push(DeleteTarget {
+                                path: join_child(&parent, &entry.name),
+                                is_dir: entry.is_directory,
+                            });
+                        }
+                    }
+                    if !matched {
+                        bail!("no matches for pattern: {pattern}");
+                    }
+                }
+            }
+        }
+        targets.sort_by(|a, b| a.path.cmp(&b.path));
+        targets.dedup_by(|a, b| a.path == b.path);
+        Ok(targets)
     }
 
     pub fn upload(&self, local: &str, dest_dir: &str, overwrite: bool) -> Result<String> {
@@ -554,5 +631,105 @@ mod tests {
         }
         assert_eq!(lists.calls(), 0);
         assert_eq!(deletes.calls(), 0);
+    }
+
+    #[test]
+    fn split_glob_passes_literals_through() {
+        assert!(split_glob("/Docs").unwrap().is_none());
+        assert!(split_glob("/").unwrap().is_none());
+    }
+
+    #[test]
+    fn split_glob_splits_parent_and_file_pattern() {
+        let (parent, matcher) = split_glob("/Books/draft-*").unwrap().unwrap();
+        assert_eq!(parent, "/Books");
+        assert!(matcher.is_match("draft-1.epub"));
+        assert!(!matcher.is_match("final.epub"));
+    }
+
+    #[test]
+    fn split_glob_rejects_relative_and_dir_meta() {
+        assert!(split_glob("draft-*").is_err());
+        assert!(split_glob("/Bo*/draft-*").is_err());
+        assert!(split_glob("/Books/[").is_err());
+    }
+
+    #[test]
+    fn resolve_literal_needs_no_http() {
+        let server = MockServer::start();
+        let lists = server.mock(|when, then| {
+            when.method(GET).path("/api/files");
+            then.status(200).json_body(json!([]));
+        });
+        let targets = test_client(&server)
+            .resolve_delete_targets(&["/Docs".to_string()], false)
+            .unwrap();
+        assert_eq!(
+            targets,
+            vec![DeleteTarget {
+                path: "/Docs".to_string(),
+                is_dir: true
+            }]
+        );
+        assert_eq!(lists.calls(), 0);
+    }
+
+    #[test]
+    fn resolve_glob_expands_against_parent_listing() {
+        let server = MockServer::start();
+        let lists = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/Books");
+            then.status(200).json_body(json!([
+                {"name": "draft-1.epub", "size": 10, "isDirectory": false, "isEpub": true},
+                {"name": "draft-notes", "size": 0, "isDirectory": true, "isEpub": false},
+                {"name": "final.epub", "size": 20, "isDirectory": false, "isEpub": true}
+            ]));
+        });
+        let targets = test_client(&server)
+            .resolve_delete_targets(&["/Books/draft-*".to_string()], false)
+            .unwrap();
+        assert_eq!(lists.calls(), 1);
+        assert_eq!(
+            targets,
+            vec![
+                DeleteTarget {
+                    path: "/Books/draft-1.epub".to_string(),
+                    is_dir: false
+                },
+                DeleteTarget {
+                    path: "/Books/draft-notes".to_string(),
+                    is_dir: true
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn resolve_glob_with_no_matches_is_an_error() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/api/files");
+            then.status(200).json_body(json!([]));
+        });
+        let err = test_client(&server)
+            .resolve_delete_targets(&["/Books/draft-*".to_string()], false)
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("no matches"));
+    }
+
+    #[test]
+    fn resolve_recursive_root_glob_is_refused_without_http() {
+        let server = MockServer::start();
+        let lists = server.mock(|when, then| {
+            when.method(GET).path("/api/files");
+            then.status(200).json_body(json!([]));
+        });
+        let err = test_client(&server)
+            .resolve_delete_targets(&["/*".to_string()], true)
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("root-level glob"));
+        assert_eq!(lists.calls(), 0);
     }
 }

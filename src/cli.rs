@@ -201,4 +201,20 @@ mod tests {
             other => panic!("wrong group: {other:?}"),
         }
     }
+
+    #[test]
+    fn parses_directory_delete_glob_pattern_verbatim() {
+        // The shell must not expand this; the CLI matches it on-device.
+        let cli = parse(&["crosspoint", "directory", "delete", "/Books/draft-*"]);
+        match cli.command {
+            TopLevel::Directory { cmd } => match cmd {
+                DirectoryCmd::Delete { paths, recursive } => {
+                    assert_eq!(paths, vec!["/Books/draft-*".to_string()]);
+                    assert!(!recursive);
+                }
+                other => panic!("wrong subcommand: {other:?}"),
+            },
+            other => panic!("wrong group: {other:?}"),
+        }
+    }
 }
