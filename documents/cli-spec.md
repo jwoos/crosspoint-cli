@@ -1,7 +1,9 @@
 # CLI Spec
 
 Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] <status|file|directory> ...`
-- Default host `crosspoint.local`, port `80`, timeout `5s`.
+- Default host `crosspoint.local`, port `80`, timeout `30s` (quick API calls).
+- Upload/download use a 10-minute bulk timeout with the same connect timeout,
+  so book transfers over slow Wi-Fi aren't killed mid-stream.
 - Every `file`/`directory` op first probes `GET /api/status` and fails fast
   with a clear message when the device is unreachable.
 

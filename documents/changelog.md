@@ -6,7 +6,8 @@ All notable changes tracked here. See `documents/init.md` for the goal.
 
 - `crosspoint status` probes `GET /api/status`; `file`/`directory` ops
   preflight it and fail fast with host/port/timeout hints.
-  Global `--timeout` (default 5s). See `documents/cli-spec.md`.
+  Global `--timeout` default 30s for quick API calls; upload/download use a
+  10-minute bulk timeout. See `documents/cli-spec.md`.
 
 ## 0.1.0 — 2026-12-07
 
