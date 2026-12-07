@@ -1,7 +1,13 @@
 # CLI Spec
 
-Global: `crosspoint [--host <host>] [--port <port>] <file|directory> ...`
-- Default host `crosspoint.local`, port `80`.
+Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] <status|file|directory> ...`
+- Default host `crosspoint.local`, port `80`, timeout `5s`.
+- Every `file`/`directory` op first probes `GET /api/status` and fails fast
+  with a clear message when the device is unreachable.
+
+## `crosspoint status`
+
+- `status` → `GET /api/status` (reachability probe; prints version/device/mode/ip).
 
 ## `crosspoint file <cmd>`
 
