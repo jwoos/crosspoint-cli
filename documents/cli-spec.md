@@ -1,6 +1,6 @@
 # CLI Spec
 
-Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] [--dry-run] [-v] <status|file|directory> ...`
+Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] [--dry-run] [--via api|webdav] [-v] <status|file|directory> ...`
 - Default host `crosspoint.local`, port `80`, timeout `30s` (quick API calls).
 - Upload/download use a 10-minute bulk timeout with the same connect timeout,
   so book transfers over slow Wi-Fi aren't killed mid-stream.
@@ -40,6 +40,9 @@ Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] [--dry-ru
   are errors. A root-level glob with `--recursive` (`/*`) wipes the device.
   Entries the device lists with empty names are skipped with a warning
   (they can never be addressed for deletion).
+- Deletes default to `POST /delete`; `--via webdav` sends one WebDAV
+  `DELETE /<url-encoded-path>` per path instead (different firmware code
+  path — useful when the form handler rejects a path).
 
 Notes: credential stores (`/.crosspoint/*.json`), `System Volume Information`,
 `XTCache` are protected by the device. Non-empty dir delete is rejected.

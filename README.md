@@ -19,7 +19,8 @@ shown on the device screen).
   bulk timeout (same connect timeout) for `upload`/`download`.
 - Safety/visibility: global `--dry-run` (reads run, mutations print what
   they would do); stderr logs at info by default (`RUST_LOG` overrides,
-  `-v` for debug).
+  `-v` for debug); `--via webdav` switches deletes to one WebDAV DELETE
+  per path instead of `POST /delete`.
 
 ## Examples
 

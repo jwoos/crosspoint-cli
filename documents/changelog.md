@@ -22,7 +22,9 @@ All notable changes tracked here. See `documents/init.md` for the goal.
 - Deletes use the `paths` JSON-array form; recursive runs continue past
   failures and report all of them (44 tests green).
 - Unnamed listing entries are skipped with a warning; firmware `"; "`
-  error padding is trimmed from aggregated reports.
+  error padding is trimmed from aggregated reports (44 tests green).
+- `--via webdav` transport for deletes: one WebDAV DELETE per path
+  instead of POST /delete (49 tests green).
 - Guiding prompt requires keeping `README.md` updated with overview and
   capabilities; `README.md` rewritten accordingly.
 
