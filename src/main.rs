@@ -10,7 +10,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     init_logging(cli.verbose);
     let client =
-        Client::new_with_timeout(&cli.host, cli.port, cli.timeout, cli.dry_run);
+        Client::new_with_timeout(&cli.host, cli.port, cli.timeout, cli.dry_run, cli.via);
     if cli.dry_run {
         tracing::info!("dry-run: no changes will be made to the device");
     }

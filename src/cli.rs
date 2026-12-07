@@ -24,6 +24,11 @@ pub struct Cli {
     #[arg(short, long, action = ArgAction::Count, global = true)]
     pub verbose: u8,
 
+    /// Transport for delete operations (api = POST /delete form,
+    /// webdav = one WebDAV DELETE per path).
+    #[arg(long, value_enum, default_value_t = crate::client::Via::Api, global = true)]
+    pub via: crate::client::Via,
+
     #[command(subcommand)]
     pub command: TopLevel,
 }
@@ -234,5 +239,17 @@ mod tests {
         let cli = parse(&["crosspoint", "status"]);
         assert!(!cli.dry_run);
         assert_eq!(cli.verbose, 0);
+    }
+
+    #[test]
+    fn parses_via_transport_flag() {
+        let cli = parse(&["crosspoint", "--via", "webdav", "status"]);
+        assert!(matches!(
+            cli.command,
+            TopLevel::Status
+        ));
+        assert_eq!(cli.via, crate::client::Via::Webdav);
+        let cli = parse(&["crosspoint", "status"]);
+        assert_eq!(cli.via, crate::client::Via::Api);
     }
 }

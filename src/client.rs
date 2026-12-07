@@ -83,6 +83,14 @@ fn normalize_dir(path: &str) -> Result<String> {
     Ok(dir.to_string())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Via {
+    /// POST /delete with the `paths` JSON-array form.
+    Api,
+    /// One WebDAV DELETE per path (different firmware code path).
+    Webdav,
+}
+
 #[derive(Clone)]
 pub struct Client {
     base: String,
@@ -91,13 +99,14 @@ pub struct Client {
     /// quick-API timeout would kill multi-MB book transfers over slow Wi-Fi.
     bulk: reqwest::blocking::Client,
     dry_run: bool,
+    via: Via,
 }
 
 /// Cap for bulk transfers (upload/download) since reqwest's timeout is total.
 const BULK_TIMEOUT_SECS: u64 = 600;
 
 impl Client {
-    pub fn new_with_timeout(host: &str, port: u16, timeout_secs: u64, dry_run: bool) -> Self {
+    pub fn new_with_timeout(host: &str, port: u16, timeout_secs: u64, dry_run: bool, via: Via) -> Self {
         let short = Duration::from_secs(timeout_secs.max(1));
         let http = reqwest::blocking::Client::builder()
             .timeout(short)
@@ -113,6 +122,7 @@ impl Client {
             http,
             bulk,
             dry_run,
+            via,
         }
     }
 
@@ -207,8 +217,8 @@ impl Client {
         Ok(body)
     }
 
-    /// Delete paths via the `paths` JSON-array form (unambiguous for names
-    /// with `,` `&` `=` etc., unlike the single-`path` form).
+    /// Delete paths via the configured transport (`--via`): the `paths`
+    /// JSON-array form, or one WebDAV DELETE per path.
     pub fn delete(&self, paths: &[String]) -> Result<String> {
         if self.dry_run {
             return Ok(format!(
@@ -217,6 +227,13 @@ impl Client {
                 paths.join(", ")
             ));
         }
+        match self.via {
+            Via::Api => self.delete_via_api(paths),
+            Via::Webdav => self.delete_via_dav(paths),
+        }
+    }
+
+    fn delete_via_api(&self, paths: &[String]) -> Result<String> {
         let json = serde_json::to_string(paths).context("invalid paths")?;
         let res = self
             .http
@@ -237,6 +254,44 @@ impl Client {
         }
         tracing::info!("POST /delete ({} path(s))", paths.len());
         Ok(body)
+    }
+
+    /// Percent-encode a device path segment-wise for WebDAV request lines.
+    /// Everything outside unreserved characters is escaped, so `,`, `&`,
+    /// spaces, CJK, and control bytes travel as raw `%XX` octets.
+    fn dav_url(&self, path: &str) -> String {
+        const SEGMENT: &percent_encoding::AsciiSet =
+            &percent_encoding::NON_ALPHANUMERIC
+                .remove(b'-')
+                .remove(b'_')
+                .remove(b'.')
+                .remove(b'~');
+        let encoded: Vec<String> = path
+            .split('/')
+            .map(|seg| {
+                percent_encoding::utf8_percent_encode(seg, SEGMENT).to_string()
+            })
+            .collect();
+        format!("{}{}", self.base, encoded.join("/"))
+    }
+
+    /// One WebDAV DELETE per path. Success is any 2xx (typically 204).
+    fn delete_via_dav(&self, paths: &[String]) -> Result<String> {
+        for p in paths {
+            let url = self.dav_url(p);
+            let res = self
+                .http
+                .delete(&url)
+                .send()
+                .with_context(|| format!("WebDAV DELETE {p} failed"))?;
+            let status = res.status();
+            let body = res.text().unwrap_or_default();
+            if !status.is_success() {
+                bail!("WebDAV DELETE {p} failed: HTTP {status}: {body}");
+            }
+            tracing::info!("WebDAV DELETE {p}");
+        }
+        Ok(format!("WebDAV DELETE ({} path(s))", paths.len()))
     }
 
     /// Depth-first delete of a directory tree. The device only deletes empty
@@ -451,16 +506,20 @@ mod tests {
     use serde_json::json;
 
     fn test_client(server: &MockServer) -> Client {
-        Client::new_with_timeout("127.0.0.1", server.port(), 5, false)
+        Client::new_with_timeout("127.0.0.1", server.port(), 5, false, Via::Api)
     }
 
     fn dry_client(server: &MockServer) -> Client {
-        Client::new_with_timeout("127.0.0.1", server.port(), 5, true)
+        Client::new_with_timeout("127.0.0.1", server.port(), 5, true, Via::Api)
+    }
+
+    fn dav_client(server: &MockServer) -> Client {
+        Client::new_with_timeout("127.0.0.1", server.port(), 5, false, Via::Webdav)
     }
 
     #[test]
     fn base_url_format() {
-        let c = Client::new_with_timeout("crosspoint.local", 80, 5, false);
+        let c = Client::new_with_timeout("crosspoint.local", 80, 5, false, Via::Api);
         assert_eq!(c.base_url(), "http://crosspoint.local:80");
     }
 
@@ -630,6 +689,63 @@ mod tests {
             .unwrap();
         assert_eq!(mock.calls(), 1);
         assert_eq!(body, "deleted");
+    }
+
+    #[test]
+    fn dav_url_encodes_segments() {
+        let c = Client::new_with_timeout("h", 80, 5, false, Via::Api);
+        assert_eq!(c.dav_url("/a.txt"), "http://h:80/a.txt");
+        assert_eq!(
+            c.dav_url("/Morgan, Richard/a b.epub"),
+            "http://h:80/Morgan%2C%20Richard/a%20b.epub"
+        );
+        assert_eq!(c.dav_url("/x/é"), "http://h:80/x/%C3%A9");
+    }
+
+    #[test]
+    fn delete_via_webdav_sends_one_delete_per_path() {
+        let server = MockServer::start();
+        let first = server.mock(|when, then| {
+            when.method(DELETE).path("/a.txt");
+            then.status(204);
+        });
+        let second = server.mock(|when, then| {
+            when.method(DELETE).path("/B/c.txt");
+            then.status(204);
+        });
+        let msg = dav_client(&server)
+            .delete(&["/a.txt".to_string(), "/B/c.txt".to_string()])
+            .unwrap();
+        assert_eq!(first.calls(), 1);
+        assert_eq!(second.calls(), 1);
+        assert!(msg.contains("WebDAV DELETE") && msg.contains("2 path(s)"));
+    }
+
+    #[test]
+    fn delete_via_webdav_reports_http_errors() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(DELETE).path("/gone.txt");
+            then.status(404).body("nope");
+        });
+        let err = dav_client(&server)
+            .delete(&["/gone.txt".to_string()])
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("WebDAV DELETE") && msg.contains("404"));
+    }
+
+    #[test]
+    fn dry_run_skips_webdav_delete() {
+        let server = MockServer::start();
+        let dav = server.mock(|when, then| {
+            when.method(DELETE);
+            then.status(204);
+        });
+        let c = Client::new_with_timeout("127.0.0.1", server.port(), 5, true, Via::Webdav);
+        let msg = c.delete(&["/a.txt".to_string()]).unwrap();
+        assert!(msg.contains("dry-run"));
+        assert_eq!(dav.calls(), 0);
     }
 
     #[test]
