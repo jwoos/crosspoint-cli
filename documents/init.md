@@ -13,3 +13,9 @@ See `documents/reference.md` and `documents/cli-spec.md`.
 Conventions:
 - Keep `documents/` short and split by topic; cross-link freely.
 - Atomic commits; track changes in `documents/changelog.md`.
+- Tests are required: every behavior change ships with tests, and
+  `cargo test` must pass before commit.
+- Verify functionality by exercising it, but never make lasting changes:
+  no creates, uploads, renames, moves, or deletes against a real device.
+  Prefer local mock HTTP servers and pure unit tests; read-only probes
+  (`status`, `list`) only, and only against a device the user approved.

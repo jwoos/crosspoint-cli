@@ -8,6 +8,8 @@ All notable changes tracked here. See `documents/init.md` for the goal.
   preflight it and fail fast with host/port/timeout hints.
   Global `--timeout` default 30s for quick API calls; upload/download use a
   10-minute bulk timeout. See `documents/cli-spec.md`.
+- Guiding prompt (`documents/init.md`) now requires tests for behavior
+  changes and side-effect-free verification (no device mutations).
 
 ## 0.1.0 — 2026-12-07
 
