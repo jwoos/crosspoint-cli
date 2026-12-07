@@ -1,6 +1,26 @@
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::path::Path;
+use std::time::Duration;
+
+#[derive(Debug, Deserialize)]
+pub struct DeviceStatus {
+    pub version: String,
+    #[serde(default, rename = "firmwareFamily")]
+    pub firmware_family: Option<String>,
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub rssi: Option<i64>,
+    #[serde(default, rename = "freeHeap")]
+    pub free_heap: Option<u64>,
+    #[serde(default)]
+    pub uptime: Option<u64>,
+    #[serde(default)]
+    pub device: Option<String>,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct FileEntry {
@@ -19,11 +39,32 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(host: &str, port: u16) -> Self {
+    pub fn new_with_timeout(host: &str, port: u16, timeout_secs: u64) -> Self {
+        let http = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(timeout_secs.max(1)))
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new());
         Self {
             base: format!("http://{host}:{port}"),
-            http: reqwest::blocking::Client::new(),
+            http,
         }
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base
+    }
+
+    /// Reachability probe: GET /api/status.
+    pub fn status(&self) -> Result<DeviceStatus> {
+        let res = self
+            .http
+            .get(format!("{}/api/status", self.base))
+            .send()
+            .context("GET /api/status failed")?;
+        if !res.status().is_success() {
+            bail!("status failed: HTTP {}", res.status());
+        }
+        Ok(res.json().context("invalid /api/status JSON")?)
     }
 
     pub fn list(&self, path: &str) -> Result<Vec<FileEntry>> {

@@ -12,12 +12,18 @@ pub struct Cli {
     #[arg(long, default_value_t = 80, global = true)]
     pub port: u16,
 
+    /// Request timeout in seconds.
+    #[arg(long, default_value_t = 5, global = true)]
+    pub timeout: u64,
+
     #[command(subcommand)]
     pub command: TopLevel,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum TopLevel {
+    /// Check device reachability (GET /api/status).
+    Status,
     /// File operations on the device.
     File {
         #[command(subcommand)]
