@@ -116,19 +116,7 @@ fn main() -> Result<()> {
                         bail!("provide at least one path to delete");
                     }
                     let targets = client.resolve_delete_targets(&paths)?;
-                    if recursive {
-                        for t in &targets {
-                            if t.is_dir {
-                                println!("{}", client.remove_dir_all(&t.path)?);
-                            } else {
-                                println!("{}", client.delete(&[t.path.clone()])?);
-                            }
-                        }
-                    } else {
-                        let all: Vec<String> =
-                            targets.into_iter().map(|t| t.path).collect();
-                        println!("{}", client.delete(&all)?);
-                    }
+                    println!("{}", client.delete_targets(&targets, recursive)?);
                 }
             }
         }

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::path::Path;
 use std::time::Duration;
@@ -207,6 +207,8 @@ impl Client {
         Ok(body)
     }
 
+    /// Delete paths via the `paths` JSON-array form (unambiguous for names
+    /// with `,` `&` `=` etc., unlike the single-`path` form).
     pub fn delete(&self, paths: &[String]) -> Result<String> {
         if self.dry_run {
             return Ok(format!(
@@ -215,20 +217,13 @@ impl Client {
                 paths.join(", ")
             ));
         }
-        let res = if paths.len() == 1 {
-            self.http
-                .post(format!("{}/delete", self.base))
-                .form(&[("path", &paths[0])])
-                .send()
-                .context("POST /delete failed")?
-        } else {
-            let json = serde_json::to_string(paths).context("invalid paths")?;
-            self.http
-                .post(format!("{}/delete", self.base))
-                .form(&[("paths", &json)])
-                .send()
-                .context("POST /delete failed")?
-        };
+        let json = serde_json::to_string(paths).context("invalid paths")?;
+        let res = self
+            .http
+            .post(format!("{}/delete", self.base))
+            .form(&[("paths", &json)])
+            .send()
+            .context("POST /delete failed")?;
         let status = res.status();
         let body = res.text().unwrap_or_default();
         if !status.is_success() {
@@ -240,31 +235,90 @@ impl Client {
 
     /// Depth-first delete of a directory tree. The device only deletes empty
     /// folders, so contents (files and subdirs) go first, then the dir itself.
+    /// Child failures don't abort siblings; they're aggregated into the
+    /// returned error so one bad entry can't sink the whole tree.
     pub fn remove_dir_all(&self, path: &str) -> Result<String> {
         let dir = normalize_dir(path)?;
         tracing::debug!("entering {dir}");
         let mut files = 0;
         let mut dirs = 0;
+        let mut errors: Vec<String> = Vec::new();
         for entry in self.list(&dir)? {
             let child = join_child(&dir, &entry.name);
-            if entry.is_directory {
-                self.remove_dir_all(&child)?;
-                dirs += 1;
+            let outcome: Result<()> = if entry.is_directory {
+                self.remove_dir_all(&child).map(|_| ())
             } else {
-                self.delete(&[child])?;
-                files += 1;
+                self.delete(std::slice::from_ref(&child)).map(|_| ())
+            };
+            match outcome {
+                Ok(()) => {
+                    if entry.is_directory {
+                        dirs += 1;
+                    } else {
+                        files += 1;
+                    }
+                }
+                Err(e) => errors.push(format!("{child}: {e:#}")),
             }
         }
-        self.delete(&[dir.clone()])?;
-        dirs += 1;
-        if self.dry_run {
-            return Ok(format!(
-                "dry-run: would remove {dir}: {files} file(s), {dirs} dir(s)"
-            ));
+        match self.delete(std::slice::from_ref(&dir)) {
+            Ok(_) => dirs += 1,
+            Err(e) => errors.push(format!("{dir}: {e:#}")),
         }
-        Ok(format!(
-            "removed {dir}: {files} file(s), {dirs} dir(s)"
-        ))
+        if errors.is_empty() {
+            Ok(if self.dry_run {
+                format!("dry-run: would remove {dir}: {files} file(s), {dirs} dir(s)")
+            } else {
+                format!("removed {dir}: {files} file(s), {dirs} dir(s)")
+            })
+        } else {
+            Err(anyhow!(
+                "partially removed {dir} ({files} file(s), {dirs} dir(s)): {}",
+                errors.join("; ")
+            ))
+        }
+    }
+
+    /// Delete resolved targets. Non-recursive is one batched POST; recursive
+    /// walks each target but continues past failures and reports them all.
+    /// Returns Err (non-zero exit) if anything failed.
+    pub fn delete_targets(
+        &self,
+        targets: &[DeleteTarget],
+        recursive: bool,
+    ) -> Result<String> {
+        if !recursive {
+            let all: Vec<String> = targets.iter().map(|t| t.path.clone()).collect();
+            return self.delete(&all);
+        }
+        let mut ok = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for t in targets {
+            let outcome = if t.is_dir {
+                self.remove_dir_all(&t.path)
+            } else {
+                self.delete(std::slice::from_ref(&t.path))
+            };
+            match outcome {
+                Ok(msg) => {
+                    tracing::info!("{msg}");
+                    ok += 1;
+                }
+                Err(e) => {
+                    tracing::error!("failed {}: {:#}", t.path, e);
+                    failures.push(format!("{}: {e:#}", t.path));
+                }
+            }
+        }
+        if failures.is_empty() {
+            Ok(format!("removed {ok} target(s)"))
+        } else {
+            Err(anyhow!(
+                "removed {ok} target(s), {} failed: {}",
+                failures.len(),
+                failures.join("; ")
+            ))
+        }
     }
 
     /// Resolve `directory delete` args to concrete targets. Args with glob
@@ -524,16 +578,37 @@ mod tests {
     }
 
     #[test]
-    fn delete_single_uses_path_field() {
+    fn delete_always_uses_paths_json_field() {
         let server = MockServer::start();
-        let mock = server.mock(|when, then| {
+        let array = server.mock(|when, then| {
+            when.method(POST).path("/delete").body_includes("paths=");
+            then.status(200).body("deleted");
+        });
+        let single = server.mock(|when, then| {
             when.method(POST)
                 .path("/delete")
-                .body_includes("path=%2Fa.txt");
+                .body_includes("path=%2F");
             then.status(200).body("deleted");
         });
         let body = test_client(&server)
             .delete(&["/a.txt".to_string()])
+            .unwrap();
+        assert_eq!(array.calls(), 1);
+        assert_eq!(single.calls(), 0);
+        assert_eq!(body, "deleted");
+    }
+
+    #[test]
+    fn delete_transmits_comma_names_intact() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST)
+                .path("/delete")
+                .body_includes("Cahalan");
+            then.status(200).body("deleted");
+        });
+        let body = test_client(&server)
+            .delete(&["/Cahalan, Susannah".to_string()])
             .unwrap();
         assert_eq!(mock.calls(), 1);
         assert_eq!(body, "deleted");
@@ -795,6 +870,85 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn remove_dir_all_continues_past_child_failure() {
+        // Failing mock first: httpmock serves the first matching mock, so
+        // the "bad" deletes 500 while everything else succeeds.
+        let server = MockServer::start();
+        let failing = server.mock(|when, then| {
+            when.method(POST)
+                .path("/delete")
+                .body_includes("bad");
+            then.status(500).body("boom");
+        });
+        let ok = server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(200).body("deleted");
+        });
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/Docs");
+            then.status(200).json_body(json!([
+                {"name": "bad", "size": 0, "isDirectory": true, "isEpub": false}
+            ]));
+        });
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/Docs/bad");
+            then.status(200).json_body(json!([
+                {"name": "x.txt", "size": 1, "isDirectory": false, "isEpub": false}
+            ]));
+        });
+        let err = test_client(&server).remove_dir_all("/Docs").unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("partially removed") && msg.contains("x.txt"));
+        // x.txt, /Docs/bad, and /Docs were all attempted despite failures.
+        assert_eq!(failing.calls(), 2);
+        assert_eq!(ok.calls(), 1);
+    }
+
+    #[test]
+    fn delete_targets_continues_across_targets() {
+        let server = MockServer::start();
+        let failing = server.mock(|when, then| {
+            when.method(POST)
+                .path("/delete")
+                .body_includes("Bad");
+            then.status(500).body("boom");
+        });
+        let ok = server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(200).body("deleted");
+        });
+        for dir in ["/Good", "/Bad"] {
+            server.mock(move |when, then| {
+                when.method(GET)
+                    .path("/api/files")
+                    .query_param("path", dir);
+                then.status(200).json_body(json!([]));
+            });
+        }
+        let targets = vec![
+            DeleteTarget {
+                path: "/Good".to_string(),
+                is_dir: true,
+            },
+            DeleteTarget {
+                path: "/Bad".to_string(),
+                is_dir: true,
+            },
+        ];
+        let err = test_client(&server)
+            .delete_targets(&targets, true)
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("/Bad"));
+        // /Good was still removed even though /Bad failed.
+        assert_eq!(ok.calls(), 1);
+        assert_eq!(failing.calls(), 1);
     }
 
     #[test]
