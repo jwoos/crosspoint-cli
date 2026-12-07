@@ -36,17 +36,30 @@ pub struct FileEntry {
 pub struct Client {
     base: String,
     http: reqwest::blocking::Client,
+    /// Long-timeout client for bulk transfers (upload/download), where the
+    /// quick-API timeout would kill multi-MB book transfers over slow Wi-Fi.
+    bulk: reqwest::blocking::Client,
 }
+
+/// Cap for bulk transfers (upload/download) since reqwest's timeout is total.
+const BULK_TIMEOUT_SECS: u64 = 600;
 
 impl Client {
     pub fn new_with_timeout(host: &str, port: u16, timeout_secs: u64) -> Self {
+        let short = Duration::from_secs(timeout_secs.max(1));
         let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(timeout_secs.max(1)))
+            .timeout(short)
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new());
+        let bulk = reqwest::blocking::Client::builder()
+            .connect_timeout(short)
+            .timeout(Duration::from_secs(BULK_TIMEOUT_SECS))
             .build()
             .unwrap_or_else(|_| reqwest::blocking::Client::new());
         Self {
             base: format!("http://{host}:{port}"),
             http,
+            bulk,
         }
     }
 
@@ -160,7 +173,7 @@ impl Client {
         let form = reqwest::blocking::multipart::Form::new().part("file", part);
         let overwrite = if overwrite { "1" } else { "0" };
         let res = self
-            .http
+            .bulk
             .post(format!("{}/upload", self.base))
             .query(&[("path", dest_dir), ("overwrite", overwrite)])
             .multipart(form)
@@ -176,7 +189,7 @@ impl Client {
 
     pub fn download(&self, remote_path: &str, output: Option<&str>) -> Result<String> {
         let res = self
-            .http
+            .bulk
             .get(format!("{}/download", self.base))
             .query(&[("path", remote_path)])
             .send()

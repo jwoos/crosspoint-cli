@@ -12,8 +12,8 @@ pub struct Cli {
     #[arg(long, default_value_t = 80, global = true)]
     pub port: u16,
 
-    /// Request timeout in seconds.
-    #[arg(long, default_value_t = 5, global = true)]
+    /// Request timeout in seconds for quick API calls.
+    #[arg(long, default_value_t = 30, global = true)]
     pub timeout: u64,
 
     #[command(subcommand)]
