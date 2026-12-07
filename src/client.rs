@@ -225,7 +225,13 @@ impl Client {
             .send()
             .context("POST /delete failed")?;
         let status = res.status();
-        let body = res.text().unwrap_or_default();
+        // The firmware appends "; " to error bodies; trim it so aggregated
+        // multi-failure reports stay readable.
+        let body: String = res
+            .text()
+            .unwrap_or_default()
+            .trim_end_matches(&[';', ' ', '\n', '\r', '\t'][..])
+            .to_owned();
         if !status.is_success() {
             bail!("delete failed: HTTP {status}: {body}");
         }
@@ -244,6 +250,12 @@ impl Client {
         let mut dirs = 0;
         let mut errors: Vec<String> = Vec::new();
         for entry in self.list(&dir)? {
+            if entry.name.trim().is_empty() {
+                tracing::warn!(
+                    "skipping unnamed entry in {dir} (device listed an empty name)"
+                );
+                continue;
+            }
             let child = join_child(&dir, &entry.name);
             let outcome: Result<()> = if entry.is_directory {
                 self.remove_dir_all(&child).map(|_| ())
@@ -340,6 +352,12 @@ impl Client {
                 Some((parent, matcher)) => {
                     let before = targets.len();
                     for entry in self.list(&parent)? {
+                        if entry.name.trim().is_empty() {
+                            tracing::warn!(
+                                "skipping unnamed entry in {parent} (device listed an empty name)"
+                            );
+                            continue;
+                        }
                         if matcher.is_match(&entry.name) {
                             targets.push(DeleteTarget {
                                 path: join_child(&parent, &entry.name),
@@ -640,6 +658,22 @@ mod tests {
             .unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("delete failed") && msg.contains("not empty"));
+    }
+
+    #[test]
+    fn delete_trims_device_error_padding() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(500)
+                .body("Failed to delete some items: /X (deletion failed); ");
+        });
+        let err = test_client(&server)
+            .delete(&["/X".to_string()])
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.ends_with("(deletion failed)"));
+        assert!(!msg.contains("; ;"));
     }
 
     fn temp_path(name: &str) -> std::path::PathBuf {
@@ -949,6 +983,52 @@ mod tests {
         // /Good was still removed even though /Bad failed.
         assert_eq!(ok.calls(), 1);
         assert_eq!(failing.calls(), 1);
+    }
+
+    #[test]
+    fn remove_dir_all_skips_empty_names() {
+        let server = MockServer::start();
+        let deletes = server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(200).body("deleted");
+        });
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/Docs");
+            then.status(200).json_body(json!([
+                {"name": "", "size": 0, "isDirectory": false, "isEpub": false},
+                {"name": "a.txt", "size": 3, "isDirectory": false, "isEpub": false}
+            ]));
+        });
+        let summary = test_client(&server).remove_dir_all("/Docs").unwrap();
+        // a.txt + /Docs only: no doomed delete of "/Docs/" was attempted.
+        assert_eq!(deletes.calls(), 2);
+        assert!(summary.contains("1 file(s)"));
+    }
+
+    #[test]
+    fn resolve_glob_skips_empty_names() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/B");
+            then.status(200).json_body(json!([
+                {"name": "", "size": 0, "isDirectory": false, "isEpub": false},
+                {"name": "x", "size": 0, "isDirectory": true, "isEpub": false}
+            ]));
+        });
+        let targets = test_client(&server)
+            .resolve_delete_targets(&["/B/*".to_string()])
+            .unwrap();
+        assert_eq!(
+            targets,
+            vec![DeleteTarget {
+                path: "/B/x".to_string(),
+                is_dir: true
+            }]
+        );
     }
 
     #[test]
