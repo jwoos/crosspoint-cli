@@ -29,8 +29,11 @@ Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] [--dry-ru
 
 - `list [--path /]` → `GET /api/files?path=` (dirs filtered client-side)
 - `create --name <n> [--path /]` → `POST /mkdir`
-- `delete <path>... [--recursive]` → `POST /delete` (empty dirs only per
-  device; `--recursive` clears contents depth-first first, refuses `/`).
+- `delete <path>... [--recursive]` → `POST /delete` with the `paths`
+  JSON-array form (unambiguous for names with `,` `&` etc.). Empty dirs
+  only per device; `--recursive` clears contents depth-first first, refuses
+  `/`. Recursive runs continue past failures and report all of them at the
+  end (non-zero exit).
   Args with glob meta in the final component (`*?[{`) are expanded against
   a parent-dir listing, e.g. `"/Books/draft-*"`; quote them so the local
   shell passes them through. Meta in the dir portion and no-match patterns

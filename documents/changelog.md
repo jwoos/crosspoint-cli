@@ -19,6 +19,8 @@ All notable changes tracked here. See `documents/init.md` for the goal.
   bare `/` is still refused.
 - `--dry-run` on all mutating commands (reads run, mutations skipped with a
   message); stderr request logging (info default, `-v` debug); 38 tests green.
+- Deletes use the `paths` JSON-array form; recursive runs continue past
+  failures and report all of them (41 tests green).
 - Guiding prompt requires keeping `README.md` updated with overview and
   capabilities; `README.md` rewritten accordingly.
 
