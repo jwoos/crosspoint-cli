@@ -25,7 +25,11 @@ Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] <status|f
 - `list [--path /]` → `GET /api/files?path=` (dirs filtered client-side)
 - `create --name <n> [--path /]` → `POST /mkdir`
 - `delete <path>... [--recursive]` → `POST /delete` (empty dirs only per
-  device; `--recursive` clears contents depth-first first, refuses `/`)
+  device; `--recursive` clears contents depth-first first, refuses `/`).
+  Args with glob meta in the final component (`*?[{`) are expanded against
+  a parent-dir listing, e.g. `"/Books/draft-*"`; quote them so the local
+  shell passes them through. Meta in the dir portion, no-match patterns,
+  and recursive root-level globs (`/*`) are errors.
 
 Notes: credential stores (`/.crosspoint/*.json`), `System Volume Information`,
 `XTCache` are protected by the device. Non-empty dir delete is rejected.

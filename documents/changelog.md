@@ -13,6 +13,8 @@ All notable changes tracked here. See `documents/init.md` for the goal.
 - Backfilled mock-server tests (24 green, no device touched).
 - `directory delete --recursive` clears non-empty dirs depth-first;
   refuses `/`.
+- `directory delete` expands final-component globs (`"/Books/draft-*"`)
+  against a parent listing; 32 tests green.
 
 ## 0.1.0 — 2026-12-07
 
