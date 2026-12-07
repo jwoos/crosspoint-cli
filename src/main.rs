@@ -106,12 +106,18 @@ fn main() -> Result<()> {
                     let body = client.mkdir(&name, &path)?;
                     println!("{body}");
                 }
-                DirectoryCmd::Delete { paths } => {
+                DirectoryCmd::Delete { paths, recursive } => {
                     if paths.is_empty() {
                         bail!("provide at least one path to delete");
                     }
-                    let body = client.delete(&paths)?;
-                    println!("{body}");
+                    if recursive {
+                        for p in &paths {
+                            println!("{}", client.remove_dir_all(p)?);
+                        }
+                    } else {
+                        let body = client.delete(&paths)?;
+                        println!("{body}");
+                    }
                 }
             }
         }

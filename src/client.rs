@@ -32,6 +32,23 @@ pub struct FileEntry {
     pub is_epub: bool,
 }
 
+/// Join a device dir path and an entry name from GET /api/files.
+fn join_child(parent: &str, name: &str) -> String {
+    format!("{}/{}", parent.trim_end_matches('/'), name)
+}
+
+/// Normalize a dir path for recursion; the device root can never be a target.
+fn normalize_dir(path: &str) -> Result<String> {
+    let dir = path.trim().trim_end_matches('/');
+    if dir.is_empty() {
+        bail!("refusing to recursively delete the device root \"/\"");
+    }
+    if !dir.starts_with('/') {
+        bail!("directory path must be absolute: {path}");
+    }
+    Ok(dir.to_string())
+}
+
 #[derive(Clone)]
 pub struct Client {
     base: String,
@@ -159,6 +176,29 @@ impl Client {
             bail!("delete failed: HTTP {status}: {body}");
         }
         Ok(body)
+    }
+
+    /// Depth-first delete of a directory tree. The device only deletes empty
+    /// folders, so contents (files and subdirs) go first, then the dir itself.
+    pub fn remove_dir_all(&self, path: &str) -> Result<String> {
+        let dir = normalize_dir(path)?;
+        let mut files = 0;
+        let mut dirs = 0;
+        for entry in self.list(&dir)? {
+            let child = join_child(&dir, &entry.name);
+            if entry.is_directory {
+                self.remove_dir_all(&child)?;
+                dirs += 1;
+            } else {
+                self.delete(&[child])?;
+                files += 1;
+            }
+        }
+        self.delete(&[dir.clone()])?;
+        dirs += 1;
+        Ok(format!(
+            "removed {dir}: {files} file(s), {dirs} dir(s)"
+        ))
     }
 
     pub fn upload(&self, local: &str, dest_dir: &str, overwrite: bool) -> Result<String> {
@@ -405,9 +445,7 @@ mod tests {
 
     fn temp_path(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("crosspoint-test-{}-{name}", std::process::id()))
-    }
-
-    #[test]
+    }    #[test]
     fn upload_sends_file_and_overwrite_flag() {
         let server = MockServer::start();
         let mock = server.mock(|when, then| {
@@ -446,5 +484,75 @@ mod tests {
         assert_eq!(saved, out.to_str().unwrap());
         assert_eq!(std::fs::read(&out).unwrap(), b"hello device");
         let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn join_child_handles_root_and_nested_parents() {
+        assert_eq!(join_child("/", "a.txt"), "/a.txt");
+        assert_eq!(join_child("/Books", "a.txt"), "/Books/a.txt");
+        assert_eq!(join_child("/Books/", "Sub"), "/Books/Sub");
+    }
+
+    #[test]
+    fn normalize_dir_accepts_explicit_folders() {
+        assert_eq!(normalize_dir("/Docs").unwrap(), "/Docs");
+        assert_eq!(normalize_dir("/Docs/").unwrap(), "/Docs");
+    }
+
+    #[test]
+    fn normalize_dir_rejects_root_and_relative() {
+        assert!(normalize_dir("/").is_err());
+        assert!(normalize_dir("").is_err());
+        assert!(normalize_dir("Docs").is_err());
+    }
+
+    #[test]
+    fn remove_dir_all_deletes_depth_first() {
+        let server = MockServer::start();
+        let list_docs = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/Docs");
+            then.status(200).json_body(json!([
+                {"name": "Sub", "size": 0, "isDirectory": true, "isEpub": false},
+                {"name": "a.txt", "size": 3, "isDirectory": false, "isEpub": false}
+            ]));
+        });
+        let list_sub = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/Docs/Sub");
+            then.status(200).json_body(json!([
+                {"name": "b.txt", "size": 3, "isDirectory": false, "isEpub": false}
+            ]));
+        });
+        let deletes = server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(200).body("deleted");
+        });
+        let summary = test_client(&server).remove_dir_all("/Docs").unwrap();
+        assert_eq!(list_docs.calls(), 1);
+        assert_eq!(list_sub.calls(), 1);
+        // b.txt, Sub, a.txt, Docs — files, subdir, then the dir itself.
+        assert_eq!(deletes.calls(), 4);
+        assert!(summary.contains("/Docs") && summary.contains("1 file(s)"));
+    }
+
+    #[test]
+    fn remove_dir_all_refuses_root_without_touching_device() {
+        let server = MockServer::start();
+        let lists = server.mock(|when, then| {
+            when.method(GET).path("/api/files");
+            then.status(200).json_body(json!([]));
+        });
+        let deletes = server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(200).body("deleted");
+        });
+        for root in ["/", "", "   "] {
+            assert!(test_client(&server).remove_dir_all(root).is_err());
+        }
+        assert_eq!(lists.calls(), 0);
+        assert_eq!(deletes.calls(), 0);
     }
 }

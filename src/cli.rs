@@ -105,10 +105,13 @@ pub enum DirectoryCmd {
         #[arg(long, default_value = "/")]
         path: String,
     },
-    /// Delete one or more (empty) folders (POST /delete).
+    /// Delete one or more folders. Empty only, unless --recursive.
     Delete {
         /// Paths to delete.
         paths: Vec<String>,
+        /// Delete contents first (depth-first). Refuses the device root "/".
+        #[arg(long, default_value_t = false)]
+        recursive: bool,
     },
 }
 
@@ -174,8 +177,24 @@ mod tests {
         let cli = parse(&["crosspoint", "directory", "delete", "/A", "/B"]);
         match cli.command {
             TopLevel::Directory { cmd } => match cmd {
-                DirectoryCmd::Delete { paths } => {
+                DirectoryCmd::Delete { paths, recursive } => {
                     assert_eq!(paths, vec!["/A".to_string(), "/B".to_string()]);
+                    assert!(!recursive);
+                }
+                other => panic!("wrong subcommand: {other:?}"),
+            },
+            other => panic!("wrong group: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_directory_delete_recursive_flag() {
+        let cli = parse(&["crosspoint", "directory", "delete", "--recursive", "/A"]);
+        match cli.command {
+            TopLevel::Directory { cmd } => match cmd {
+                DirectoryCmd::Delete { paths, recursive } => {
+                    assert_eq!(paths, vec!["/A".to_string()]);
+                    assert!(recursive);
                 }
                 other => panic!("wrong subcommand: {other:?}"),
             },
