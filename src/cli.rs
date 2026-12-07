@@ -23,6 +23,11 @@ pub enum TopLevel {
         #[command(subcommand)]
         cmd: FileCmd,
     },
+    /// Directory operations on the device.
+    Directory {
+        #[command(subcommand)]
+        cmd: DirectoryCmd,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -71,6 +76,30 @@ pub enum FileCmd {
         dest: String,
     },
     /// Delete one or more files (POST /delete).
+    Delete {
+        /// Paths to delete.
+        paths: Vec<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DirectoryCmd {
+    /// List directories under a path (GET /api/files, dirs only).
+    List {
+        /// Directory to list.
+        #[arg(long, default_value = "/")]
+        path: String,
+    },
+    /// Create a folder (POST /mkdir).
+    Create {
+        /// New folder name.
+        #[arg(long)]
+        name: String,
+        /// Parent folder.
+        #[arg(long, default_value = "/")]
+        path: String,
+    },
+    /// Delete one or more (empty) folders (POST /delete).
     Delete {
         /// Paths to delete.
         paths: Vec<String>,

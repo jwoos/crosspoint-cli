@@ -3,7 +3,7 @@ mod client;
 
 use anyhow::{Result, bail};
 use clap::Parser;
-use cli::{Cli, FileCmd, TopLevel};
+use cli::{Cli, DirectoryCmd, FileCmd, TopLevel};
 use client::Client;
 
 fn main() -> Result<()> {
@@ -49,6 +49,25 @@ fn main() -> Result<()> {
                 println!("{body}");
             }
             FileCmd::Delete { paths } => {
+                if paths.is_empty() {
+                    bail!("provide at least one path to delete");
+                }
+                let body = client.delete(&paths)?;
+                println!("{body}");
+            }
+        },
+        TopLevel::Directory { cmd } => match cmd {
+            DirectoryCmd::List { path } => {
+                let entries = client.list(&path)?;
+                for e in entries.into_iter().filter(|e| e.is_directory) {
+                    println!("dir \t{}", e.name);
+                }
+            }
+            DirectoryCmd::Create { name, path } => {
+                let body = client.mkdir(&name, &path)?;
+                println!("{body}");
+            }
+            DirectoryCmd::Delete { paths } => {
                 if paths.is_empty() {
                     bail!("provide at least one path to delete");
                 }
