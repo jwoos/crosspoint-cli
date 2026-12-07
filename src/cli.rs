@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{ArgAction, Parser, Subcommand};
 
 /// CLI for interacting with CrossPoint Reader devices.
 #[derive(Parser, Debug)]
@@ -15,6 +15,14 @@ pub struct Cli {
     /// Request timeout in seconds for quick API calls.
     #[arg(long, default_value_t = 30, global = true)]
     pub timeout: u64,
+
+    /// Print what would change without modifying the device (reads still run).
+    #[arg(long, default_value_t = false, global = true)]
+    pub dry_run: bool,
+
+    /// More detail on stderr (-v for debug logs).
+    #[arg(short, long, action = ArgAction::Count, global = true)]
+    pub verbose: u8,
 
     #[command(subcommand)]
     pub command: TopLevel,
@@ -216,5 +224,15 @@ mod tests {
             },
             other => panic!("wrong group: {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_dry_run_and_verbose_flags() {
+        let cli = parse(&["crosspoint", "--dry-run", "-v", "status"]);
+        assert!(cli.dry_run);
+        assert_eq!(cli.verbose, 1);
+        let cli = parse(&["crosspoint", "status"]);
+        assert!(!cli.dry_run);
+        assert_eq!(cli.verbose, 0);
     }
 }

@@ -8,7 +8,12 @@ use client::Client;
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let client = Client::new_with_timeout(&cli.host, cli.port, cli.timeout);
+    init_logging(cli.verbose);
+    let client =
+        Client::new_with_timeout(&cli.host, cli.port, cli.timeout, cli.dry_run);
+    if cli.dry_run {
+        tracing::info!("dry-run: no changes will be made to the device");
+    }
 
     match cli.command {
         TopLevel::Status => {
@@ -143,4 +148,19 @@ fn ensure_reachable(client: &Client, host: &str, port: u16) -> Result<()> {
             e
         )
     })
+}
+
+/// stderr request logging: info by default, debug with -v.
+/// RUST_LOG overrides when set (e.g. RUST_LOG=crosspoint=debug).
+fn init_logging(verbose: u8) {
+    let level = if verbose > 0 { "debug" } else { "info" };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| {
+            tracing_subscriber::EnvFilter::new(format!("crosspoint={level}"))
+        });
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .without_time()
+        .try_init();
 }

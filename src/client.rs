@@ -90,13 +90,14 @@ pub struct Client {
     /// Long-timeout client for bulk transfers (upload/download), where the
     /// quick-API timeout would kill multi-MB book transfers over slow Wi-Fi.
     bulk: reqwest::blocking::Client,
+    dry_run: bool,
 }
 
 /// Cap for bulk transfers (upload/download) since reqwest's timeout is total.
 const BULK_TIMEOUT_SECS: u64 = 600;
 
 impl Client {
-    pub fn new_with_timeout(host: &str, port: u16, timeout_secs: u64) -> Self {
+    pub fn new_with_timeout(host: &str, port: u16, timeout_secs: u64, dry_run: bool) -> Self {
         let short = Duration::from_secs(timeout_secs.max(1));
         let http = reqwest::blocking::Client::builder()
             .timeout(short)
@@ -111,6 +112,7 @@ impl Client {
             base: format!("http://{host}:{port}"),
             http,
             bulk,
+            dry_run,
         }
     }
 
@@ -128,7 +130,9 @@ impl Client {
         if !res.status().is_success() {
             bail!("status failed: HTTP {}", res.status());
         }
-        Ok(res.json().context("invalid /api/status JSON")?)
+        let status: DeviceStatus = res.json().context("invalid /api/status JSON")?;
+        tracing::info!("GET /api/status -> version {}", status.version);
+        Ok(status)
     }
 
     pub fn list(&self, path: &str) -> Result<Vec<FileEntry>> {
@@ -141,10 +145,15 @@ impl Client {
         if !res.status().is_success() {
             bail!("list failed: HTTP {}", res.status());
         }
-        Ok(res.json().context("invalid /api/files JSON")?)
+        let entries: Vec<FileEntry> = res.json().context("invalid /api/files JSON")?;
+        tracing::info!("GET /api/files path={path} -> {} entries", entries.len());
+        Ok(entries)
     }
 
     pub fn mkdir(&self, name: &str, path: &str) -> Result<String> {
+        if self.dry_run {
+            return Ok(format!("dry-run: would create dir {name} in {path}"));
+        }
         let res = self
             .http
             .post(format!("{}/mkdir", self.base))
@@ -156,10 +165,14 @@ impl Client {
         if !status.is_success() {
             bail!("mkdir failed: HTTP {status}: {body}");
         }
+        tracing::info!("POST /mkdir name={name} path={path}");
         Ok(body)
     }
 
     pub fn rename(&self, path: &str, name: &str) -> Result<String> {
+        if self.dry_run {
+            return Ok(format!("dry-run: would rename {path} to {name}"));
+        }
         let res = self
             .http
             .post(format!("{}/rename", self.base))
@@ -171,10 +184,14 @@ impl Client {
         if !status.is_success() {
             bail!("rename failed: HTTP {status}: {body}");
         }
+        tracing::info!("POST /rename {path} -> {name}");
         Ok(body)
     }
 
     pub fn move_file(&self, path: &str, dest: &str) -> Result<String> {
+        if self.dry_run {
+            return Ok(format!("dry-run: would move {path} to {dest}"));
+        }
         let res = self
             .http
             .post(format!("{}/move", self.base))
@@ -186,10 +203,18 @@ impl Client {
         if !status.is_success() {
             bail!("move failed: HTTP {status}: {body}");
         }
+        tracing::info!("POST /move {path} -> {dest}");
         Ok(body)
     }
 
     pub fn delete(&self, paths: &[String]) -> Result<String> {
+        if self.dry_run {
+            return Ok(format!(
+                "dry-run: would delete {} path(s): {}",
+                paths.len(),
+                paths.join(", ")
+            ));
+        }
         let res = if paths.len() == 1 {
             self.http
                 .post(format!("{}/delete", self.base))
@@ -209,6 +234,7 @@ impl Client {
         if !status.is_success() {
             bail!("delete failed: HTTP {status}: {body}");
         }
+        tracing::info!("POST /delete ({} path(s))", paths.len());
         Ok(body)
     }
 
@@ -216,6 +242,7 @@ impl Client {
     /// folders, so contents (files and subdirs) go first, then the dir itself.
     pub fn remove_dir_all(&self, path: &str) -> Result<String> {
         let dir = normalize_dir(path)?;
+        tracing::debug!("entering {dir}");
         let mut files = 0;
         let mut dirs = 0;
         for entry in self.list(&dir)? {
@@ -230,6 +257,11 @@ impl Client {
         }
         self.delete(&[dir.clone()])?;
         dirs += 1;
+        if self.dry_run {
+            return Ok(format!(
+                "dry-run: would remove {dir}: {files} file(s), {dirs} dir(s)"
+            ));
+        }
         Ok(format!(
             "removed {dir}: {files} file(s), {dirs} dir(s)"
         ))
@@ -252,19 +284,22 @@ impl Client {
                     is_dir: true,
                 }),
                 Some((parent, matcher)) => {
-                    let mut matched = false;
+                    let before = targets.len();
                     for entry in self.list(&parent)? {
                         if matcher.is_match(&entry.name) {
-                            matched = true;
                             targets.push(DeleteTarget {
                                 path: join_child(&parent, &entry.name),
                                 is_dir: entry.is_directory,
                             });
                         }
                     }
-                    if !matched {
+                    let matched = targets.len() - before;
+                    if matched == 0 {
                         bail!("no matches for pattern: {pattern}");
                     }
+                    tracing::info!(
+                        "pattern {pattern:?} matched {matched} target(s) in {parent}"
+                    );
                 }
             }
         }
@@ -279,6 +314,14 @@ impl Client {
             .context("local path has no file name")?
             .to_string_lossy()
             .to_string();
+        let len = std::fs::metadata(local)
+            .with_context(|| format!("cannot read local file: {local}"))?
+            .len();
+        if self.dry_run {
+            return Ok(format!(
+                "dry-run: would upload {local} ({len} bytes) to {dest_dir} (overwrite={overwrite})"
+            ));
+        }
         let part = reqwest::blocking::multipart::Part::file(local)
             .with_context(|| format!("cannot read local file: {local}"))?
             .file_name(file_name);
@@ -296,10 +339,22 @@ impl Client {
         if !status.is_success() {
             bail!("upload failed: HTTP {status}: {body}");
         }
+        tracing::info!("POST /upload {local} -> {dest_dir} (overwrite={overwrite})");
         Ok(body)
     }
 
     pub fn download(&self, remote_path: &str, output: Option<&str>) -> Result<String> {
+        let out = match output {
+            Some(o) => o.to_string(),
+            None => Path::new(remote_path)
+                .file_name()
+                .context("remote path has no file name; pass --output")?
+                .to_string_lossy()
+                .to_string(),
+        };
+        if self.dry_run {
+            return Ok(format!("dry-run: would download {remote_path} to {out}"));
+        }
         let res = self
             .bulk
             .get(format!("{}/download", self.base))
@@ -309,17 +364,10 @@ impl Client {
         if !res.status().is_success() {
             bail!("download failed: HTTP {}", res.status());
         }
-        let out = match output {
-            Some(o) => o.to_string(),
-            None => Path::new(remote_path)
-                .file_name()
-                .context("remote path has no file name; pass --output")?
-                .to_string_lossy()
-                .to_string(),
-        };
         let mut file = std::fs::File::create(&out).with_context(|| format!("cannot create {out}"))?;
         let mut res = res;
-        std::io::copy(&mut res, &mut file).context("failed writing download")?;
+        let bytes = std::io::copy(&mut res, &mut file).context("failed writing download")?;
+        tracing::info!("GET /download {remote_path} -> {out} ({bytes} bytes)");
         Ok(out)
     }
 }
@@ -331,12 +379,16 @@ mod tests {
     use serde_json::json;
 
     fn test_client(server: &MockServer) -> Client {
-        Client::new_with_timeout("127.0.0.1", server.port(), 5)
+        Client::new_with_timeout("127.0.0.1", server.port(), 5, false)
+    }
+
+    fn dry_client(server: &MockServer) -> Client {
+        Client::new_with_timeout("127.0.0.1", server.port(), 5, true)
     }
 
     #[test]
     fn base_url_format() {
-        let c = Client::new_with_timeout("crosspoint.local", 80, 5);
+        let c = Client::new_with_timeout("crosspoint.local", 80, 5, false);
         assert_eq!(c.base_url(), "http://crosspoint.local:80");
     }
 
@@ -743,5 +795,88 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn dry_run_delete_makes_no_requests() {
+        let server = MockServer::start();
+        let deletes = server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(200).body("deleted");
+        });
+        let msg = dry_client(&server)
+            .delete(&["/a.txt".to_string(), "/b.txt".to_string()])
+            .unwrap();
+        assert!(msg.contains("dry-run") && msg.contains("/a.txt"));
+        assert_eq!(deletes.calls(), 0);
+    }
+
+    #[test]
+    fn dry_run_mkdir_rename_move_make_no_requests() {
+        let server = MockServer::start();
+        let posts = server.mock(|when, then| {
+            when.method(POST);
+            then.status(200).body("ok");
+        });
+        let c = dry_client(&server);
+        assert!(c.mkdir("N", "/").unwrap().contains("dry-run"));
+        assert!(c.rename("/a", "b").unwrap().contains("dry-run"));
+        assert!(c.move_file("/a", "/D").unwrap().contains("dry-run"));
+        assert_eq!(posts.calls(), 0);
+    }
+
+    #[test]
+    fn dry_run_upload_checks_file_but_skips_http() {
+        let server = MockServer::start();
+        let uploads = server.mock(|when, then| {
+            when.method(POST).path("/upload");
+            then.status(200).body("uploaded");
+        });
+        let local = temp_path("dryrun.txt");
+        std::fs::write(&local, "contents").unwrap();
+        let msg = dry_client(&server)
+            .upload(local.to_str().unwrap(), "/Books", false)
+            .unwrap();
+        let _ = std::fs::remove_file(&local);
+        assert!(msg.contains("dry-run") && msg.contains("8 bytes"));
+        assert_eq!(uploads.calls(), 0);
+    }
+
+    #[test]
+    fn dry_run_download_writes_nothing() {
+        let server = MockServer::start();
+        let downloads = server.mock(|when, then| {
+            when.method(GET).path("/download");
+            then.status(200).body("bytes");
+        });
+        let out = temp_path("dryrun-out.txt");
+        let _ = std::fs::remove_file(&out);
+        let msg = dry_client(&server)
+            .download("/Books/a.txt", Some(out.to_str().unwrap()))
+            .unwrap();
+        assert!(msg.contains("dry-run"));
+        assert_eq!(downloads.calls(), 0);
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn dry_run_remove_dir_all_lists_but_never_deletes() {
+        let server = MockServer::start();
+        let lists = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/files")
+                .query_param("path", "/Docs");
+            then.status(200).json_body(json!([
+                {"name": "a.txt", "size": 3, "isDirectory": false, "isEpub": false}
+            ]));
+        });
+        let deletes = server.mock(|when, then| {
+            when.method(POST).path("/delete");
+            then.status(200).body("deleted");
+        });
+        let summary = dry_client(&server).remove_dir_all("/Docs").unwrap();
+        assert_eq!(lists.calls(), 1);
+        assert_eq!(deletes.calls(), 0);
+        assert!(summary.contains("dry-run") && summary.contains("/Docs"));
     }
 }
