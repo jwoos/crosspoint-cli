@@ -17,6 +17,9 @@ shown on the device screen).
   shell passes them through).
 - Timeouts: global `--timeout` (default 30s) for quick calls; 10-minute
   bulk timeout (same connect timeout) for `upload`/`download`.
+- Safety/visibility: global `--dry-run` (reads run, mutations print what
+  they would do); stderr logs at info by default (`RUST_LOG` overrides,
+  `-v` for debug).
 
 ## Examples
 
@@ -25,6 +28,7 @@ crosspoint status --host 192.168.4.1
 crosspoint file list --path /Books
 crosspoint file upload book.epub --path /Books --overwrite
 crosspoint directory delete "/Books/draft-*" --recursive
+crosspoint --dry-run directory delete "/Books/draft-*" --recursive
 ```
 
 Details: `documents/cli-spec.md`. Endpoint reference:

@@ -17,6 +17,8 @@ All notable changes tracked here. See `documents/init.md` for the goal.
   against a parent listing; 32 tests green.
 - Root-level recursive glob (`/* --recursive`) is allowed (wipes device);
   bare `/` is still refused.
+- `--dry-run` on all mutating commands (reads run, mutations skipped with a
+  message); stderr request logging (info default, `-v` debug); 38 tests green.
 - Guiding prompt requires keeping `README.md` updated with overview and
   capabilities; `README.md` rewritten accordingly.
 

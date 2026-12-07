@@ -1,9 +1,14 @@
 # CLI Spec
 
-Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] <status|file|directory> ...`
+Global: `crosspoint [--host <host>] [--port <port>] [--timeout <secs>] [--dry-run] [-v] <status|file|directory> ...`
 - Default host `crosspoint.local`, port `80`, timeout `30s` (quick API calls).
 - Upload/download use a 10-minute bulk timeout with the same connect timeout,
   so book transfers over slow Wi-Fi aren't killed mid-stream.
+- Logs go to stderr (info by default, `RUST_LOG` overrides, `-v` for debug);
+  results stay on stdout.
+- `--dry-run`: reads still run (status preflight, listings for glob/recursive
+  expansion) but no mutation is sent; each skipped action prints what it
+  would have done.
 - Every `file`/`directory` op first probes `GET /api/status` and fails fast
   with a clear message when the device is unreachable.
 
