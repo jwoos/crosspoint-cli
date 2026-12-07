@@ -15,6 +15,10 @@ All notable changes tracked here. See `documents/init.md` for the goal.
   refuses `/`.
 - `directory delete` expands final-component globs (`"/Books/draft-*"`)
   against a parent listing; 32 tests green.
+- Root-level recursive glob (`/* --recursive`) is allowed (wipes device);
+  bare `/` is still refused.
+- Guiding prompt requires keeping `README.md` updated with overview and
+  capabilities; `README.md` rewritten accordingly.
 
 ## 0.1.0 — 2026-12-07
 

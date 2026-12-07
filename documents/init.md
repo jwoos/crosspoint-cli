@@ -13,6 +13,7 @@ See `documents/reference.md` and `documents/cli-spec.md`.
 Conventions:
 - Keep `documents/` short and split by topic; cross-link freely.
 - Atomic commits; track changes in `documents/changelog.md`.
+- Keep `README.md` updated: high-level overview plus current capabilities.
 - Tests are required: every behavior change ships with tests, and
   `cargo test` must pass before commit.
 - Verify functionality by exercising it, but never make lasting changes:
