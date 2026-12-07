@@ -20,3 +20,10 @@ Conventions:
   no creates, uploads, renames, moves, or deletes against a real device.
   Prefer local mock HTTP servers and pure unit tests; read-only probes
   (`status`, `list`) only, and only against a device the user approved.
+
+Starting a session:
+- Read this file, `documents/handoff.md` (state + open threads), and
+  `documents/changelog.md` (history). Specs: `cli-spec.md`, `reference.md`.
+- Verify first: `DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo test`
+  (env works around the Xcode license link gate).
+- Confirm the task before changing behavior.
