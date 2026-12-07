@@ -25,6 +25,7 @@ All notable changes tracked here. See `documents/init.md` for the goal.
   error padding is trimmed from aggregated reports (44 tests green).
 - `--via webdav` transport for deletes: one WebDAV DELETE per path
   instead of POST /delete (49 tests green).
+- Added `documents/handoff.md` (current state + open device-side threads).
 - Guiding prompt requires keeping `README.md` updated with overview and
   capabilities; `README.md` rewritten accordingly.
 
